@@ -589,3 +589,35 @@ class TestConvertModuleWithWordData:
         verse = data['books'][0]['chapters'][0]['verses'][0]
         assert 'tokens' not in verse
         assert 'spans' not in verse
+
+
+def test_legacy_converter_uses_local_language_table(conf_dir, bible_conf, tmp_path):
+    (conf_dir / 'bookNameSources.json').write_text(json.dumps({'de': 'schlachter'}))
+    (conf_dir / 'books_schlachter.json').write_text(json.dumps({'40': 'Matthäus'}))
+    fake_module = _make_fake_module(
+        {'nt': [FakeBook('Matthew', {1: [1]})]}, {('Matthew', 1, 1): 'Text.'},
+        config={'lang': 'de', 'sourcetype': 'ThML'},
+    )
+    with mock.patch('pysword.modules.SwordModules', return_value=fake_module):
+        convert_module(str(tmp_path / 'TestBible.zip'), str(tmp_path), str(conf_dir), bible_conf)
+    chapter = json.loads((tmp_path / 'testbible/40/1.json').read_text(encoding='utf-8'))
+    assert chapter['book_name'] == 'Matthäus'
+    assert chapter['verses'][0]['name'] == 'Matthäus 1:1'
+
+
+def test_custom_book_name_resolver_bypasses_local_catalog(conf_dir, bible_conf, tmp_path):
+    (conf_dir / 'bookNameSources.json').write_text('This registry is intentionally unreadable as JSON.')
+    config = ConversionConfig.from_files(str(conf_dir), bible_conf)
+    resolver = mock.Mock(return_value='Custom Matthew')
+    fake_module = _make_fake_module(
+        {'nt': [FakeBook('Matthew', {1: [1]})]}, {('Matthew', 1, 1): 'Text.'},
+        config={'sourcetype': 'ThML'},
+    )
+    converter = SwordModuleConverter(config, str(tmp_path), conf_dir=str(conf_dir), book_name_resolver=resolver)
+    with mock.patch('pysword.modules.SwordModules', return_value=fake_module):
+        converter.convert(str(tmp_path / 'TestBible.zip'))
+
+    resolver.assert_called_once_with(40, 'Matthew', 'testbible', str(conf_dir), config)
+    chapter = json.loads((tmp_path / 'testbible/40/1.json').read_text(encoding='utf-8'))
+    assert chapter['book_name'] == 'Custom Matthew'
+    assert chapter['verses'][0]['name'] == 'Custom Matthew 1:1'

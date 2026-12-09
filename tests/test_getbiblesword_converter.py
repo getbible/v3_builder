@@ -887,3 +887,39 @@ def test_empty_verse_heading_is_not_relocated_before_earlier_text(tmp_path):
     assert [verse["verse"] for verse in chapter["verses"]] == [1, 3]
     assert [item["text"] for item in chapter["editorial"]] == ["Later section", "Current section"]
     assert chapter["editorial"][0]["anchor"] == {"verse": 3, "edge": "before"}
+
+
+@pytest.mark.parametrize(("module", "abbreviation", "language", "name"), [
+    ("GerSch", "schlachter", "de", "Matthäus"),
+    ("GerLut1545", "luther1545", "de", "Matthäus"),
+    ("DutSVVA", "statenvertalinga", "nl", "Mattheüs"),
+    ("KJV", "kjv", "en", "Matthew"),
+])
+def test_published_book_labels_use_curated_tables(tmp_path, module, abbreviation, language, name):
+    from pathlib import Path
+    from hasher import hash_all
+
+    conf_dir = Path(REPOSITORY_ROOT) / "conf"
+    config = ConversionConfig.from_files(conf_dir, conf_dir / "CrosswireModulesMap.json")
+    records = _module_records([_verse_in("Matthew", 0, 1, 1, "Source text.", osis_book="Matt")])
+    records[1]["name"] = bv(module)
+    records[1]["language"] = bv(language)
+    records[2]["value"] = bv(language)
+    contract = tmp_path / "fixture.ndjson"
+    write_records(contract, records)
+    output = tmp_path / "output"
+    converter = GetBibleSwordConverter(config, str(output), conf_dir=str(conf_dir))
+    translation = json.loads(Path(converter.convert(str(contract), module_name=module)).read_text())
+    hash_all(str(output))
+
+    assert translation["abbreviation"] == abbreviation
+    book = translation["books"][0]
+    assert (book["nr"], book["name"]) == (40, name)
+    folder = output / abbreviation
+    assert json.loads((folder / "books.json").read_text())["40"]["name"] == name
+    assert json.loads((folder / "40.json").read_text())["name"] == name
+    chapter = json.loads((folder / "40/1.json").read_text())
+    assert chapter["book_name"] == name
+    assert chapter["name"] == f"{name} 1"
+    assert chapter["verses"][0]["name"] == f"{name} 1:1"
+    assert chapter["verses"][0]["text"] == "Source text."

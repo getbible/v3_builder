@@ -18,6 +18,7 @@ import os
 import sys
 from dataclasses import dataclass, field
 
+from book_names import BookNameCatalog
 from file_ops import write_json_minified
 from osis_parser import parse_osis_verse
 
@@ -87,14 +88,15 @@ class SwordModuleConverter:
         conf_dir: Configuration directory path (for local book name files).
         book_name_resolver: Optional callable(book_nr, default_name,
             abbreviation, conf_dir, config) -> str for resolving display
-            names. If None, uses the default resolver with HTTP fallback.
+            names. If None, uses the curated GetBible tables and SWORD fallback.
     """
 
     def __init__(self, config, output_path, conf_dir=None, book_name_resolver=None):
         self._config = config
         self._output_path = output_path
         self._conf_dir = conf_dir
-        self._resolve_book_name = book_name_resolver or self._default_book_name_resolver
+        self._book_name_resolver = book_name_resolver
+        self._book_names = BookNameCatalog(conf_dir) if book_name_resolver is None else None
 
     def convert(self, source_file):
         """Convert a single SWORD module to JSON files.
@@ -156,6 +158,9 @@ class SwordModuleConverter:
 
         bible['books'] = []
         total_books = len(books)
+        local_names = {}
+        if self._book_names is not None:
+            local_names = self._book_names.for_translation(abbreviation, lang, bible['lang'])
 
         for book_idx, book in enumerate(books, 1):
             book_nr = self._config.book_numbers.get(book.name)
@@ -164,11 +169,13 @@ class SwordModuleConverter:
                     f'unknown SWORD book name {book.name!r}; add it to '
                     'conf/bookNumbers.json before this module can be published'
                 )
-            book_name = self._resolve_book_name(
-                book_nr,
-                self._config.book_names.get(book.name, book.name),
-                abbreviation, self._conf_dir, self._config,
-            )
+            default_name = self._config.book_names.get(book.name, book.name)
+            if self._book_name_resolver is None:
+                book_name = local_names.get(str(book_nr), default_name)
+            else:
+                book_name = self._book_name_resolver(
+                    book_nr, default_name, abbreviation, self._conf_dir, self._config,
+                )
             book_path = os.path.join(self._output_path, abbreviation, str(book_nr))
             os.makedirs(book_path, exist_ok=True)
 
@@ -284,33 +291,6 @@ class SwordModuleConverter:
                 continue
 
         return False
-
-    @staticmethod
-    def _default_book_name_resolver(book_nr, book_name_default, abbreviation, conf_dir, config):
-        """Resolve book display name from local files, v1 API, or SWORD default."""
-        if conf_dir:
-            local_path = os.path.join(conf_dir, f'books_{abbreviation}.json')
-            if os.path.exists(local_path):
-                with open(local_path, 'r') as f:
-                    local_names = json.load(f)
-                return local_names.get(str(book_nr), book_name_default)
-
-        if isinstance(config, ConversionConfig):
-            v1 = config.v1_translations
-        else:
-            v1 = config.get('v1_translations', {})
-
-        if abbreviation in v1:
-            try:
-                import requests
-                v1_books = requests.get(
-                    f'https://api.getbible.net/v1/{abbreviation}/books.json'
-                ).json()
-                return v1_books.get(str(book_nr), {}).get('name', book_name_default)
-            except Exception:
-                log.debug('Could not fetch v1 book names for %s', abbreviation)
-
-        return book_name_default
 
 
 # All v3 API output is minified. The data is a build artifact served
