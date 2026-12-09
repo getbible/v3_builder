@@ -121,28 +121,35 @@ and version selection. Its schema is:
 }
 ```
 
-`scripts/install_getbiblesword.py` strictly validates that policy, resolves
-GitHub's latest stable release, downloads the matching architecture asset and
-`.sha256` companion, verifies the checksum and GitHub asset digest, rejects unsafe
-tar paths, and installs only a regular `usr/bin/getbiblesword` member. Other
-members, including the library symlinks introduced by GetBibleSWORD 0.3.0, are
-never extracted. It writes exact resolved release provenance to
-`.tools/getbiblesword-release.json`.
+`scripts/install_getbiblesword.py` validates the policy. For the official
+`getbible/getbiblesword` repository it gets the stable version from the
+[VDM stable channel](https://get.vastdevelopmentmethod.com/getBible/-/packages/generic/getbiblesword-stable).
+The channel redirects to the numbered package after the publisher has verified
+the release files. An explicit version goes straight to the corresponding
+`/api/packages/getBible/generic/getbiblesword/VERSION/release.json` manifest.
+Both operations use anonymous HTTPS.
 
-Release metadata and asset requests make at most four attempts for transient
-HTTP 408, 429, 500, 502, 503, and 504 responses, connection failures, timeouts,
-and incomplete response bodies. Retries use exponential delays of 1, 2, and 4
-seconds; a longer `Retry-After` is honored up to 60 seconds. Permanent HTTP errors
-fail immediately. If an asset API transfer still fails, the installer makes the
-same bounded attempt through its public download URL from the resolved release
-metadata. It never resolves `latest` again during recovery, and both download
-routes must pass the same checksum and GitHub digest checks before replacing the
-executable. An exhausted download leaves any previous executable and provenance
-untouched and fails the job.
+The installer downloads the Linux archive for the runner architecture and its
+`.sha256` companion from that immutable package version. It checks both files
+against the manifest and checks the checksum filename and digest against the
+archive. It rejects unsafe tar paths and installs only a regular
+`usr/bin/getbiblesword` member. Other members, including library symlinks, are
+ignored. The provenance in `.tools/getbiblesword-release.json` records the
+original release ID and URL, the VDM manifest URL, the source commit and the
+verified archive digest.
 
-Every workflow invokes the installer without a duplicated repository or version.
-`--version X.Y.Z`, `--repository`, and `--policy` remain explicit reproduction
-and incident-investigation overrides.
+Requests make at most four attempts for transient HTTP 408, 429, 500, 502,
+503 and 504 responses, connection failures, timeouts and incomplete response
+bodies. Backoff starts at one second and doubles. A longer `Retry-After` is
+honored up to 60 seconds. Permanent HTTP errors and integrity failures stop the
+installation. An exhausted download leaves the previous executable and
+provenance untouched.
+
+Every production, preview and test workflow that installs a released binary
+uses the same central policy. Use `--version X.Y.Z` to reproduce a version
+published on VDM. The `--repository` / `GETBIBLESWORD_REPOSITORY` override
+remains available for a fork that publishes its own GitHub releases. The
+official package always uses VDM. Use `--policy` to select another policy file.
 
 ## Working directories
 

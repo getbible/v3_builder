@@ -86,21 +86,20 @@ source .venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 ```
 
-Install the latest stable public release; no GitHub token is required:
+Install the latest stable release from the public VDM package registry:
 
 ```bash
 python scripts/install_getbiblesword.py
 export GETBIBLESWORD_BIN="$PWD/.tools/getbiblesword"
 ```
 
-The installer reads `conf/GetBibleSwordRelease.json`, verifies both the release
-checksum file and GitHub asset digest, and writes the resolved provenance to
-`.tools/getbiblesword-release.json`. Temporary download failures receive bounded
-retries; if the asset API remains unavailable, the installer tries the public
-download URL for that same resolved asset. Checksum failures always stop the
-installation. The policy currently follows the latest
-stable release, which resolves to `0.3.0` at the time of this change. Reproduction
-and incident investigation can override it explicitly with `--version 0.3.0`.
+The installer reads `conf/GetBibleSwordRelease.json` and resolves the stable
+channel once. It downloads the versioned archive and its checksum from VDM,
+verifies both files against the release manifest, and verifies the archive
+against the checksum. The exact version, source commit, manifest URL and archive
+digest are recorded in `.tools/getbiblesword-release.json`. Transient failures
+retry the same resource. For a reproducible build, select a published package
+version explicitly, for example `--version 0.4.0`.
 
 Run the representative-module validation build or the full catalog:
 
