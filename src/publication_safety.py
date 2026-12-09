@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Iterable
 
 
-MAX_PUBLISHED_FILE_BYTES = 95 * 1024 * 1024
+MAX_PUBLISHED_FILE_BYTES = 100 * 1024 * 1024
 
 
 class PublicationSafetyError(RuntimeError):
@@ -139,14 +139,14 @@ def validate_generated_output(
             "generated publication output contains incomplete atomic JSON "
             f"writes; refuse to hash or publish:\n{details}"
         )
-    oversized = [item for item in files if item.size >= max_file_bytes]
+    oversized = [item for item in files if item.size > max_file_bytes]
     if oversized:
         details = "\n".join(
             f"- {item.absolute_path}: {item.size:,} bytes ({_mib(item.size):.2f} MiB)"
             for item in oversized
         )
         raise PublicationSafetyError(
-            "generated publication files reached the hard ceiling "
+            "generated publication files exceeded the hard ceiling "
             f"of {max_file_bytes:,} bytes ({_mib(max_file_bytes):.2f} MiB):\n{details}"
         )
 

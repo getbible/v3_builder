@@ -174,7 +174,7 @@ segment, that lists the built translation, embeds every document schema, and
 matches its checksum.
 It also rejects chapter/verse headings duplicated into `titles`, verse text
 beginning with a line ending, missing data, malformed token/span ranges,
-source-envelope leaks, symlinks, and files at or above 95 MiB. It does not cache,
+source-envelope leaks, symlinks, and files larger than 100 MiB. It does not cache,
 upload, or publish the result.
 
 ## Candidate study extraction validation

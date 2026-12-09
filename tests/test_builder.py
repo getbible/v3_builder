@@ -149,7 +149,7 @@ class TestBuildPublicationSafety:
         config = _config(tmp_path, hash_only=True)
         scripture = tmp_path / 'v3_scripture'
         scripture.mkdir()
-        (scripture / 'kjv.json').write_bytes(b'x' * 10)
+        (scripture / 'kjv.json').write_bytes(b'x' * 11)
         pipeline = BuildPipeline(config)
         pipeline._scripture_repo._max_file_bytes = 10
         monkeypatch.setattr(

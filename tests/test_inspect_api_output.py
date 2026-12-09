@@ -258,13 +258,21 @@ def test_inspection_fails_when_verse_text_starts_with_line_ending(generated_kjv)
         inspect_api(scripture, [scripture, hashes], size_limit_bytes=1024 * 1024)
 
 
-def test_size_gate_fails_at_or_above_the_limit(tmp_path):
-    output = tmp_path / "output"
-    output.mkdir()
-    (output / "too-large.json").write_bytes(b"x" * 100)
+def test_default_size_gate_accepts_100_mib_and_rejects_one_extra_byte(generated_kjv):
+    scripture, hashes = generated_kjv
+    output = hashes / "size-probe"
+    limit = 100 * 1024 * 1024
+    with output.open("wb") as stream:
+        stream.truncate(limit)
 
+    result = inspect_api(scripture, [scripture, hashes])
+    assert result["size_report"]["limit_bytes"] == limit
+    assert result["size_report"]["largest_files"][0]["bytes"] == limit
+
+    with output.open("ab") as stream:
+        stream.write(b"x")
     with pytest.raises(InspectionError, match="size gate failed"):
-        scan_output_sizes([output], size_limit_bytes=100)
+        inspect_api(scripture, [scripture, hashes])
 
 
 def test_size_report_is_bounded_to_largest_files(tmp_path):

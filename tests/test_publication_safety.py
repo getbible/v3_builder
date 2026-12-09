@@ -18,17 +18,23 @@ def test_rejects_missing_or_symlinked_publication_root(tmp_path):
         validate_generated_output(str(linked))
 
 
-def test_rejects_file_at_hard_ceiling_with_exact_path_and_size(tmp_path):
+def test_default_ceiling_accepts_100_mib_and_rejects_one_extra_byte(tmp_path):
     output = tmp_path / "kjv.json"
+    limit = 100 * 1024 * 1024
     with output.open("wb") as stream:
-        stream.truncate(100)
+        stream.truncate(limit)
 
+    files = validate_generated_output(str(tmp_path))
+    assert [(item.relative_path, item.size) for item in files] == [("kjv.json", limit)]
+
+    with output.open("ab") as stream:
+        stream.write(b"x")
     with pytest.raises(PublicationSafetyError) as exc_info:
-        validate_generated_output(str(tmp_path), max_file_bytes=100)
+        validate_generated_output(str(tmp_path))
 
     message = str(exc_info.value)
     assert str(output) in message
-    assert "100 bytes" in message
+    assert f"{limit + 1:,} bytes" in message
     assert "hard ceiling" in message
 
 

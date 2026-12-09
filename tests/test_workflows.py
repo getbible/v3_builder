@@ -153,7 +153,7 @@ def test_kjv_inspection_workflow_prints_requested_structure_and_enforces_size():
     assert '--output-root="$WORK_ROOT/api"' in workflow
     assert workflow.count('--output-root="$WORK_ROOT/api_scripture"') == 1
     assert workflow.count('--output-root="$WORK_ROOT/api"') == 1
-    assert "--size-limit-mib=95" in workflow
+    assert "--size-limit-mib=100" in workflow
 
 
 def test_kjv_inspection_map_contains_only_kjv():
