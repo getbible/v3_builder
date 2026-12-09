@@ -23,11 +23,21 @@ import tarfile
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from email.utils import parsedate_to_datetime
 from pathlib import Path, PurePosixPath
+from typing import TypeVar
 
+
+OFFICIAL_REPOSITORY = "getbible/getbiblesword"
+REGISTRY = "https://get.vastdevelopmentmethod.com"
+PACKAGE_URL = f"{REGISTRY}/api/packages/getBible/generic/getbiblesword"
+STABLE_CHANNEL = f"{REGISTRY}/getBible/-/packages/generic/getbiblesword-stable"
+_STABLE_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+_ResponseValue = TypeVar("_ResponseValue")
 
 POLICY_SCHEMA = "getbiblesword-release-policy/v1"
 DEFAULT_POLICY = (
@@ -59,6 +69,30 @@ class ReleasePolicy:
 
 
 @dataclass(frozen=True)
+class Asset:
+    name: str
+    url: str
+    digest: str | None
+    fallback_url: str | None = None
+
+
+@dataclass(frozen=True)
+class Release:
+    version: str
+    release_id: int
+    release_url: str
+    assets: list[Asset]
+    manifest_url: str | None = None
+    source_commit: str | None = None
+
+    def asset(self, name: str) -> Asset:
+        matches = [asset for asset in self.assets if asset.name == name]
+        if len(matches) != 1:
+            raise InstallError(f"release must contain exactly one {name!r} asset")
+        return matches[0]
+
+
+@dataclass(frozen=True)
 class InstalledRelease:
     """Auditable facts about the exact release installed for this build."""
 
@@ -70,6 +104,8 @@ class InstalledRelease:
     asset: str
     sha256: str
     executable: str
+    manifest_url: str | None = None
+    source_commit: str | None = None
 
 
 def _retry_delay(attempt: int, retry_after: str | None) -> float:
@@ -85,7 +121,24 @@ def _retry_delay(attempt: int, retry_after: str | None) -> float:
     return min(delay, _MAX_RETRY_DELAY)
 
 
-def _request(url: str, *, accept: str) -> bytes:
+class _RegistryRedirects(urllib.request.HTTPRedirectHandler):
+    # Read the registry's version redirect without requesting its HTML page.
+    # The package files themselves have immutable, direct URLs.
+    def http_error_303(self, request, response, code, message, headers):
+        if request.full_url == STABLE_CHANNEL:
+            return response
+        return super().http_error_303(request, response, code, message, headers)
+
+    def redirect_request(self, request, response, code, message, headers, new_url):
+        return None
+
+
+_registry_opener = urllib.request.build_opener(_RegistryRedirects())
+
+
+def _read_response(
+    url: str, accept: str, read: Callable[[http.client.HTTPResponse], _ResponseValue]
+) -> _ResponseValue:
     """Retry the same resource without changing the resolved release.
 
     The whole response must arrive before it is returned. A failed or truncated
@@ -94,20 +147,24 @@ def _request(url: str, *, accept: str) -> bytes:
     headers = {
         "Accept": accept,
         "User-Agent": "getbible-v3-builder",
-        "X-GitHub-Api-Version": "2022-11-28",
     }
+    if url.startswith(REGISTRY + "/"):
+        open_request = _registry_opener.open
+    else:
+        open_request = urllib.request.urlopen
+        headers["X-GitHub-Api-Version"] = "2022-11-28"
     for attempt in range(1, _DOWNLOAD_ATTEMPTS + 1):
         retry_after = None
         try:
-            with urllib.request.urlopen(
+            with open_request(
                 urllib.request.Request(url, headers=headers), timeout=120
             ) as response:
-                return response.read()
+                return read(response)
         except urllib.error.HTTPError as exc:
             retry_after = exc.headers.get("Retry-After") if exc.headers else None
             exc.close()
             if exc.code not in _RETRYABLE_HTTP_STATUSES:
-                raise InstallError(f"GitHub returned HTTP {exc.code} for {url}") from exc
+                raise InstallError(f"HTTP {exc.code} for {url}") from exc
             failure = exc
             detail = f"HTTP {exc.code}"
         except (
@@ -130,6 +187,10 @@ def _request(url: str, *, accept: str) -> bytes:
         )
         time.sleep(delay)
     raise AssertionError("download retry loop did not terminate")
+
+
+def _request(url: str, *, accept: str) -> bytes:
+    return _read_response(url, accept, lambda response: response.read())
 
 
 def _requested_version(version: str) -> str:
@@ -176,7 +237,7 @@ def load_release_policy(path: str | Path) -> ReleasePolicy:
     )
 
 
-def _release(repository: str, version: str) -> tuple[dict, str]:
+def _github_release(repository: str, version: str) -> Release:
     requested = _requested_version(version)
     endpoint = (
         f"https://api.github.com/repos/{repository}/releases/latest"
@@ -204,7 +265,80 @@ def _release(repository: str, version: str) -> tuple[dict, str]:
         raise InstallError("draft and prerelease builds are not installable")
     if not isinstance(release.get("id"), int):
         raise InstallError("release metadata has no numeric id")
-    return release, resolved
+    return Release(
+        version=resolved,
+        release_id=release["id"],
+        release_url=str(release.get("html_url", "")),
+        assets=[
+            Asset(
+                name=asset["name"],
+                url=asset["url"],
+                digest=asset.get("digest"),
+                fallback_url=asset.get("browser_download_url"),
+            )
+            for asset in release.get("assets", [])
+            if isinstance(asset, dict)
+            and isinstance(asset.get("name"), str)
+            and isinstance(asset.get("url"), str)
+        ],
+    )
+
+
+def _stable_version(response: http.client.HTTPResponse) -> str:
+    location = urllib.parse.urljoin(STABLE_CHANNEL, response.headers.get("Location", ""))
+    prefix = STABLE_CHANNEL + "/"
+    version = location.removeprefix(prefix)
+    if (
+        response.status != 303
+        or not location.startswith(prefix)
+        or not _STABLE_VERSION.fullmatch(version)
+    ):
+        raise InstallError("VDM stable channel did not redirect to a numbered release")
+    return version
+
+
+def _vdm_release(version: str) -> Release:
+    resolved = _requested_version(version)
+    if resolved == "latest":
+        resolved = _read_response(STABLE_CHANNEL, "text/html", _stable_version)
+    if not _STABLE_VERSION.fullmatch(resolved):
+        raise InstallError("VDM distributes stable X.Y.Z releases only")
+    base = f"{PACKAGE_URL}/{resolved}"
+    manifest_url = f"{base}/release.json"
+    try:
+        manifest = json.loads(_request(manifest_url, accept="application/json"))
+    except ValueError as exc:
+        raise InstallError("VDM returned invalid release metadata") from exc
+    if not isinstance(manifest, dict) or manifest.get("schema") != "getbiblesword-distribution/v1":
+        raise InstallError("unsupported VDM release manifest")
+    if (manifest.get("repository"), manifest.get("version"), manifest.get("tag")) != (
+        OFFICIAL_REPOSITORY, resolved, f"v{resolved}"
+    ):
+        raise InstallError("VDM manifest does not match the requested release")
+    release_id = manifest.get("release_id")
+    commit = manifest.get("source_commit")
+    if type(release_id) is not int or release_id <= 0:
+        raise InstallError("VDM manifest has an invalid release ID")
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        raise InstallError("VDM manifest has an invalid source commit")
+    entries = manifest.get("assets")
+    if not isinstance(entries, dict):
+        raise InstallError("VDM manifest has no asset digests")
+    assets = []
+    for name, digest in entries.items():
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+            raise InstallError("VDM manifest contains an invalid asset name")
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise InstallError(f"VDM manifest contains an invalid SHA-256 for {name}")
+        assets.append(Asset(name, f"{base}/{name}", f"sha256:{digest}"))
+    return Release(
+        version=resolved,
+        release_id=release_id,
+        release_url=f"https://github.com/{OFFICIAL_REPOSITORY}/releases/tag/v{resolved}",
+        assets=assets,
+        manifest_url=manifest_url,
+        source_commit=commit,
+    )
 
 
 def _architecture() -> str:
@@ -216,31 +350,18 @@ def _architecture() -> str:
     raise InstallError(f"unsupported machine architecture: {machine}")
 
 
-def _asset(release: dict, name: str) -> dict:
-    matches = [asset for asset in release.get("assets", []) if asset.get("name") == name]
-    if len(matches) != 1:
-        raise InstallError(f"release must contain exactly one {name!r} asset")
-    return matches[0]
-
-
-def _download_asset(asset: dict) -> bytes:
-    url = asset.get("url")
-    if not isinstance(url, str):
-        raise InstallError("release asset has no API URL")
+def _download_asset(asset: Asset) -> bytes:
     try:
-        return _request(url, accept="application/octet-stream")
+        data = _request(asset.url, accept="application/octet-stream")
     except DownloadError:
-        # GitHub's asset API and public release download route can fail
-        # independently. Both URLs come from the one resolved release; never
-        # resolve `latest` again or bypass the checksum to recover a download.
-        fallback = asset.get("browser_download_url")
-        if not isinstance(fallback, str) or not fallback or fallback == url:
+        # A fork's GitHub release can expose a second route to the same asset.
+        if not asset.fallback_url or asset.fallback_url == asset.url:
             raise
-        print(
-            "warning: release asset API unavailable; trying its public download URL",
-            file=sys.stderr,
-        )
-        return _request(fallback, accept="application/octet-stream")
+        print("warning: retrying the release asset at its public download URL", file=sys.stderr)
+        data = _request(asset.fallback_url, accept="application/octet-stream")
+    if asset.digest is not None and asset.digest != "sha256:" + hashlib.sha256(data).hexdigest():
+        raise InstallError(f"release asset digest does not match {asset.name}")
+    return data
 
 
 def _expected_digest(checksum: bytes, archive_name: str) -> str:
@@ -294,31 +415,32 @@ def _extract_executable(archive_bytes: bytes, destination: Path) -> None:
 
 def install_release(repository: str, version: str, destination: str) -> InstalledRelease:
     architecture = _architecture()
-    release, resolved_version = _release(repository, version)
-    archive_name = (
-        f"getbiblesword-{resolved_version}-linux-{architecture}.tar.gz"
-    )
-    archive_asset = _asset(release, archive_name)
-    archive = _download_asset(archive_asset)
-    checksum = _download_asset(_asset(release, archive_name + ".sha256"))
+    if repository.casefold() == OFFICIAL_REPOSITORY:
+        release = _vdm_release(version)
+    else:
+        if not _REPOSITORY_PATTERN.fullmatch(repository):
+            raise InstallError("repository must be in owner/name form")
+        release = _github_release(repository, version)
+    archive_name = f"getbiblesword-{release.version}-linux-{architecture}.tar.gz"
+    archive = _download_asset(release.asset(archive_name))
+    checksum = _download_asset(release.asset(archive_name + ".sha256"))
     expected = _expected_digest(checksum, archive_name)
     actual = hashlib.sha256(archive).hexdigest()
     if actual != expected:
         raise InstallError("getBibleSWORD release checksum verification failed")
-    api_digest = archive_asset.get("digest")
-    if api_digest is not None and api_digest != f"sha256:{actual}":
-        raise InstallError("GitHub release asset digest does not match its bytes")
     target = Path(destination).resolve()
     _extract_executable(archive, target)
     return InstalledRelease(
         repository=repository,
-        release_id=release["id"],
-        release_url=str(release.get("html_url", "")),
-        tag=f"v{resolved_version}",
-        version=resolved_version,
+        release_id=release.release_id,
+        release_url=release.release_url,
+        tag=f"v{release.version}",
+        version=release.version,
         asset=archive_name,
         sha256=actual,
         executable=str(target),
+        manifest_url=release.manifest_url,
+        source_commit=release.source_commit,
     )
 
 
@@ -331,7 +453,8 @@ def _write_metadata(installed: InstalledRelease, destination: str) -> Path:
     temporary = Path(temporary_name)
     try:
         with os.fdopen(descriptor, "w", encoding="utf-8") as output:
-            json.dump(asdict(installed), output, sort_keys=True, separators=(",", ":"))
+            fields = {key: value for key, value in asdict(installed).items() if value is not None}
+            json.dump(fields, output, sort_keys=True, separators=(",", ":"))
             output.write("\n")
         os.replace(temporary, target)
     finally:

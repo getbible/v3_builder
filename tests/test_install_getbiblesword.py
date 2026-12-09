@@ -43,7 +43,7 @@ def _release(archive, *, tag="v0.1.1", prerelease=False):
     return {
         "id": 42,
         "tag_name": tag,
-        "html_url": f"https://github.com/getbible/getbiblesword/releases/tag/{tag}",
+        "html_url": f"https://github.com/test-fork/getbiblesword/releases/tag/{tag}",
         "draft": False,
         "prerelease": prerelease,
         "assets": [
@@ -75,15 +75,15 @@ def _http_release(archive):
     release, archive_name, digest = _release(archive)
     for asset_id, asset in enumerate(release["assets"], start=101):
         asset["url"] = (
-            "https://api.github.com/repos/getbible/getbiblesword/releases/assets/"
+            "https://api.github.com/repos/test-fork/getbiblesword/releases/assets/"
             f"{asset_id}"
         )
         asset["browser_download_url"] = (
-            "https://github.com/getbible/getbiblesword/releases/download/"
+            "https://github.com/test-fork/getbiblesword/releases/download/"
             f"{release['tag_name']}/{asset['name']}"
         )
     routes = {
-        "https://api.github.com/repos/getbible/getbiblesword/releases/latest":
+        "https://api.github.com/repos/test-fork/getbiblesword/releases/latest":
             json.dumps(release).encode(),
     }
     for asset, payload in zip(
@@ -139,7 +139,7 @@ def test_release_policy_rejects_unreviewed_fields(tmp_path):
         json.dumps(
             {
                 "schema": installer.POLICY_SCHEMA,
-                "repository": "getbible/getbiblesword",
+                "repository": "test-fork/getbiblesword",
                 "version": "latest",
                 "unexpected": True,
             }
@@ -157,7 +157,7 @@ def test_latest_stable_release_is_resolved_verified_and_recorded(tmp_path, monke
     _responses(monkeypatch, release, archive, archive_name, digest)
 
     installed = installer.install_release(
-        "getbible/getbiblesword", "latest", str(tmp_path / "getbiblesword")
+        "test-fork/getbiblesword", "latest", str(tmp_path / "getbiblesword")
     )
 
     assert installed.version == "0.1.1"
@@ -194,7 +194,7 @@ def test_release_library_links_are_ignored_without_being_created(
 
     destination = tmp_path / "getbiblesword"
     installed = installer.install_release(
-        "getbible/getbiblesword", "latest", str(destination)
+        "test-fork/getbiblesword", "latest", str(destination)
     )
 
     assert installed.version == "0.3.0"
@@ -224,7 +224,7 @@ def test_explicit_version_remains_available_for_reproduction(tmp_path, monkeypat
     _responses(monkeypatch, release, archive, archive_name, digest)
 
     installed = installer.install_release(
-        "getbible/getbiblesword", "v0.1.1", str(tmp_path / "getbiblesword")
+        "test-fork/getbiblesword", "v0.1.1", str(tmp_path / "getbiblesword")
     )
     assert installed.version == "0.1.1"
 
@@ -235,7 +235,7 @@ def test_prerelease_is_rejected_even_from_latest_endpoint(monkeypatch):
     _responses(monkeypatch, release, archive, archive_name, digest)
 
     with pytest.raises(installer.InstallError, match="prerelease"):
-        installer.install_release("getbible/getbiblesword", "latest", "/tmp/unused")
+        installer.install_release("test-fork/getbiblesword", "latest", "/tmp/unused")
 
 
 def test_checksum_mismatch_is_rejected(tmp_path, monkeypatch):
@@ -245,7 +245,7 @@ def test_checksum_mismatch_is_rejected(tmp_path, monkeypatch):
 
     with pytest.raises(installer.InstallError, match="checksum"):
         installer.install_release(
-            "getbible/getbiblesword", "latest", str(tmp_path / "getbiblesword")
+            "test-fork/getbiblesword", "latest", str(tmp_path / "getbiblesword")
         )
 
 
@@ -259,7 +259,7 @@ def test_checksum_http_500_recovers_without_changing_resolved_release(
     requests, sleeps = _http_responses(monkeypatch, routes)
 
     installed = installer.install_release(
-        "getbible/getbiblesword", "latest", str(tmp_path / "getbiblesword")
+        "test-fork/getbiblesword", "latest", str(tmp_path / "getbiblesword")
     )
 
     assert requests == [next(iter(routes)), archive_url, checksum_url, checksum_url]
@@ -332,7 +332,9 @@ def test_permanent_http_failure_does_not_retry_or_use_public_fallback(
     )
 
     with pytest.raises(installer.InstallError, match=str(status)) as caught:
-        installer._download_asset(asset)
+        installer._download_asset(
+            installer.Asset("archive", asset["url"], None, asset["browser_download_url"])
+        )
 
     assert not isinstance(caught.value, installer.DownloadError)
     assert requests == [asset["url"]]
@@ -407,7 +409,7 @@ def test_exhausted_asset_api_recovers_through_same_release_public_url(
     requests, sleeps = _http_responses(monkeypatch, routes)
 
     installed = installer.install_release(
-        "getbible/getbiblesword", "latest", str(tmp_path / "getbiblesword")
+        "test-fork/getbiblesword", "latest", str(tmp_path / "getbiblesword")
     )
 
     expected = [next(iter(routes))]
@@ -444,7 +446,7 @@ def test_persistent_outage_preserves_existing_executable_and_provenance(
 
     result = installer.main(
         [
-            "--repository", "getbible/getbiblesword", "--version", "latest",
+            "--repository", "test-fork/getbiblesword", "--version", "latest",
             "--destination", str(executable), "--metadata", str(metadata),
         ]
     )
@@ -482,7 +484,7 @@ def test_integrity_failure_does_not_fallback_or_install(
     destination = tmp_path / "getbiblesword"
 
     with pytest.raises(installer.InstallError, match="checksum|digest"):
-        installer.install_release("getbible/getbiblesword", "latest", str(destination))
+        installer.install_release("test-fork/getbiblesword", "latest", str(destination))
 
     expected = [next(iter(routes))]
     if use_public_fallback:
@@ -490,7 +492,8 @@ def test_integrity_failure_does_not_fallback_or_install(
         expected.append(archive_asset["browser_download_url"])
     else:
         expected.append(archive_asset["url"])
-    expected.append(checksum_asset["url"])
+    if integrity_failure == "checksum":
+        expected.append(checksum_asset["url"])
     assert requests == expected
     assert sleeps == ([1, 2, 4] if use_public_fallback else [])
     assert not destination.exists()
@@ -501,3 +504,129 @@ def test_integrity_failure_does_not_fallback_or_install(
 def test_unsafe_or_non_release_versions_are_rejected(version):
     with pytest.raises(installer.InstallError, match="semantic"):
         installer._requested_version(version)
+
+
+def _registry_routes(version="0.4.0", architecture="x86_64"):
+    archive = _archive()
+    name = f"getbiblesword-{version}-linux-{architecture}.tar.gz"
+    digest = hashlib.sha256(archive).hexdigest()
+    checksum = f"{digest}  {name}\n".encode()
+    manifest = {
+        "schema": "getbiblesword-distribution/v1",
+        "version": version,
+        "tag": f"v{version}",
+        "repository": "getbible/getbiblesword",
+        "release_id": 73,
+        "source_commit": "1" * 40,
+        "assets": {name: digest, name + ".sha256": hashlib.sha256(checksum).hexdigest()},
+    }
+    base = f"{installer.PACKAGE_URL}/{version}"
+    redirect = io.BytesIO()
+    redirect.status = 303
+    redirect.headers = {"Location": f"{installer.STABLE_CHANNEL}/{version}"}
+    return manifest, name, {
+        installer.STABLE_CHANNEL: redirect,
+        base + "/release.json": json.dumps(manifest).encode(),
+        f"{base}/{name}": archive,
+        f"{base}/{name}.sha256": checksum,
+    }
+
+
+def _registry_responses(monkeypatch, routes):
+    requested = []
+
+    def open_package(request, *, timeout):
+        requested.append(request.full_url)
+        assert request.get_header("User-agent") == "getbible-v3-builder"
+        response = routes[request.full_url]
+        return io.BytesIO(response) if isinstance(response, bytes) else response
+
+    def unexpected_request(*args, **kwargs):
+        pytest.fail("unexpected GitHub request")
+
+    monkeypatch.setattr(installer._registry_opener, "open", open_package)
+    monkeypatch.setattr(installer.urllib.request, "urlopen", unexpected_request)
+    return requested
+
+
+@pytest.mark.parametrize(("requested_version", "machine", "architecture"), [
+    ("latest", "amd64", "x86_64"), ("v0.4.0", "aarch64", "arm64"),
+])
+def test_vdm_release_is_resolved_verified_and_recorded(
+    tmp_path, monkeypatch, requested_version, machine, architecture
+):
+    manifest, name, routes = _registry_routes(architecture=architecture)
+    requested = _registry_responses(monkeypatch, routes)
+    monkeypatch.setattr(installer.platform, "machine", lambda: machine)
+    destination = tmp_path / "getbiblesword"
+    provenance = tmp_path / "provenance.json"
+
+    assert installer.main([
+        "--version", requested_version, "--destination", str(destination),
+        "--metadata", str(provenance),
+    ]) == 0
+
+    assert requested == (list(routes) if requested_version == "latest" else list(routes)[1:])
+    assert destination.read_bytes() == b"native-binary"
+    assert json.loads(provenance.read_text()) == {
+        "asset": name, "sha256": manifest["assets"][name],
+        "repository": "getbible/getbiblesword", "release_id": 73, "tag": "v0.4.0",
+        "release_url": "https://github.com/getbible/getbiblesword/releases/tag/v0.4.0",
+        "version": "0.4.0", "source_commit": "1" * 40,
+        "manifest_url": f"{installer.PACKAGE_URL}/0.4.0/release.json",
+        "executable": str(destination),
+    }
+
+
+@pytest.mark.parametrize(("status", "location"), [
+    (200, ""), (303, "https://other.example/0.4.0"),
+    (303, f"{installer.STABLE_CHANNEL}/0.4.0-rc.1"),
+    (303, f"{installer.STABLE_CHANNEL}/0.4.0?different=1"),
+    (303, f"{installer.STABLE_CHANNEL}-elsewhere/0.4.0"),
+])
+def test_vdm_rejects_invalid_stable_channel(tmp_path, monkeypatch, status, location):
+    _, _, routes = _registry_routes()
+    redirect = routes[installer.STABLE_CHANNEL]
+    redirect.status = status
+    redirect.headers = {"Location": location}
+    requested = _registry_responses(monkeypatch, routes)
+    with pytest.raises(installer.InstallError, match="stable channel"):
+        installer.install_release(installer.OFFICIAL_REPOSITORY, "latest", str(tmp_path / "engine"))
+    assert requested == [installer.STABLE_CHANNEL]
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("schema", "unknown/v1"), ("repository", "somewhere/else"),
+    ("tag", "v9.9.9"), ("version", "0.4.1"), ("release_id", True),
+    ("source_commit", "some-branch"), ("assets", {"broken": "short-digest"}),
+])
+def test_vdm_rejects_invalid_manifest(tmp_path, monkeypatch, field, value):
+    manifest, _, routes = _registry_routes()
+    manifest[field] = value
+    endpoint = f"{installer.PACKAGE_URL}/0.4.0/release.json"
+    routes[endpoint] = json.dumps(manifest).encode()
+    requested = _registry_responses(monkeypatch, routes)
+    with pytest.raises(installer.InstallError, match="VDM"):
+        installer.install_release(installer.OFFICIAL_REPOSITORY, "0.4.0", str(tmp_path / "engine"))
+    assert requested == [endpoint]
+
+
+@pytest.mark.parametrize("tamper", ["archive", "sidecar", "checksum"])
+def test_vdm_rejects_unverified_assets(tmp_path, monkeypatch, tamper):
+    manifest, name, routes = _registry_routes()
+    base = f"{installer.PACKAGE_URL}/0.4.0"
+    if tamper == "archive":
+        routes[f"{base}/{name}"] = b"incomplete"
+    else:
+        checksum = f"{'0' * 64}  {name}\n".encode()
+        routes[f"{base}/{name}.sha256"] = checksum
+        if tamper == "checksum":
+            manifest["assets"][name + ".sha256"] = hashlib.sha256(checksum).hexdigest()
+            routes[f"{base}/release.json"] = json.dumps(manifest).encode()
+    _registry_responses(monkeypatch, routes)
+    monkeypatch.setattr(installer.platform, "machine", lambda: "x86_64")
+    destination = tmp_path / "getbiblesword"
+    destination.write_bytes(b"previous")
+    with pytest.raises(installer.InstallError, match="digest|checksum"):
+        installer.install_release(installer.OFFICIAL_REPOSITORY, "latest", str(destination))
+    assert destination.read_bytes() == b"previous"
