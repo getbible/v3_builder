@@ -115,7 +115,7 @@ def test_ci_runs_real_latest_release_integration_for_pushes_and_pull_requests():
         "if: github.event_name != 'workflow_dispatch' || "
         "github.event.inputs.run_integration == 'true'"
     ) in integration
-    assert "timeout-minutes: 45" in integration
+    assert "timeout-minutes: 90" in integration
     assert "python scripts/install_getbiblesword.py" in integration
     assert ".tools/getbiblesword contract" in integration
     assert ".tools/getbiblesword-release.json" in integration
