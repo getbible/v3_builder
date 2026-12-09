@@ -57,7 +57,7 @@ jobs:
             --output-root="$WORK_ROOT/api_scripture" \
             --output-root="$WORK_ROOT/api" \
             --abbreviation=kjv \
-            --size-limit-mib=95
+            --size-limit-mib=100
 
       - name: Discard transient module and extraction data
         if: always()

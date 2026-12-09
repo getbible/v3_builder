@@ -150,7 +150,7 @@ class TestPushAll:
 
 
 class TestPublicationSafety:
-    def test_content_growth_below_hard_ceiling_is_allowed(self, tmp_path):
+    def test_content_growth_up_to_hard_ceiling_is_allowed(self, tmp_path):
         repo_path = tmp_path / 'repo'
         _init_repo(repo_path)
         generated = repo_path / 'kjv.json'
@@ -162,10 +162,10 @@ class TestPublicationSafety:
         repo.prepare()
         assert not generated.exists()
 
-        generated.write_bytes(b'x' * 99)
+        generated.write_bytes(b'x' * 100)
         repo.validate_output()
 
-        generated.write_bytes(b'x' * 100)
+        generated.write_bytes(b'x' * 101)
         with pytest.raises(PublicationSafetyError, match='hard ceiling'):
             repo.validate_output()
 

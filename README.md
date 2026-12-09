@@ -267,7 +267,7 @@ in the job log.
   and asset are checksum-verified and recorded before execution.
 - Artifact symlinks are validated as metadata but never created by Builder.
 - Unknown contract major versions and unmapped v1 records are rejected.
-- Generated files at or above 95 MiB are rejected before hashing or publication.
+- Before hashing or publication, Builder rejects generated files larger than GitHub’s [100 MiB limit](https://docs.github.com/en/repositories/working-with-files/managing-large-files/about-large-files-on-github#file-size-limits) (104,857,600 bytes).
 - Scripture publication must complete before the hash repository is attempted.
 
 See [`AGENTS.md`](AGENTS.md) for contributor invariants.

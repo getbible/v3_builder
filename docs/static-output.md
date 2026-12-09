@@ -345,7 +345,7 @@ This prevents silent semantic loss while keeping the generated documents small.
 - `openapi.json` is generated from the hashed tree on every build, never
   hand-edited, and the hasher never treats it as a translation.
 - Valid upstream content growth is accepted without comparison to an older build.
-- Files at or above 95 MiB fail before hashing or publication.
+- Files larger than 100 MiB fail before hashing or publication.
 - Symlinks and special files in generated output fail validation.
 - Scripture output is validated and published before its derived hash repository.
 - A Git failure exits the workflow nonzero. Permanent remote rejections such as

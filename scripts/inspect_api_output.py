@@ -23,7 +23,7 @@ from typing import Any, Iterable, Sequence
 
 
 MIB = 1024 * 1024
-DEFAULT_SIZE_LIMIT_MIB = 95.0
+DEFAULT_SIZE_LIMIT_MIB = 100.0
 DEFAULT_LARGEST_FILE_COUNT = 20
 
 
@@ -108,7 +108,7 @@ def scan_output_sizes(
     size_limit_bytes: int,
     largest_file_count: int = DEFAULT_LARGEST_FILE_COUNT,
 ) -> dict[str, Any]:
-    """Return a bounded size report and fail when any output reaches the limit."""
+    """Return a bounded size report and fail when any output exceeds the limit."""
 
     if size_limit_bytes <= 0:
         raise InspectionError("the output size limit must be greater than zero")
@@ -148,7 +148,7 @@ def scan_output_sizes(
             item = (size, labelled)
             root_files.append(item)
             files.append(item)
-            if size >= size_limit_bytes:
+            if size > size_limit_bytes:
                 violations.append(item)
         if not root_files:
             raise InspectionError(
@@ -954,7 +954,7 @@ def _print_inspection(result: dict[str, Any]) -> None:
         "verse text has no leading line endings, KJV token/span and editorial "
         "fields are structurally valid, every JSON document has a matching .sha "
         "sibling, openapi.json describes the tree it sits in, and every generated "
-        "API file is below the size ceiling."
+        "API file is within the size ceiling."
     )
 
 
@@ -981,7 +981,7 @@ def _parser() -> argparse.ArgumentParser:
         type=float,
         default=DEFAULT_SIZE_LIMIT_MIB,
         help=(
-            "fail when any output is at least this many MiB "
+            "fail when any output exceeds this many MiB "
             f"(default: {DEFAULT_SIZE_LIMIT_MIB:g})"
         ),
     )
