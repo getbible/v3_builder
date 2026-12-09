@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import os
 import json
 import logging
 import xml.etree.ElementTree as ET
@@ -12,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from book_identity import BookIdentityError, BookResolver
+from book_names import BookNameCatalog
 from converter import ConversionConfig, normalize_verse_text
 from file_ops import write_json_minified
 from getbiblesword_contract import (
@@ -538,7 +538,8 @@ class GetBibleSwordConverter:
     ):
         self._config = config
         self._output_path = output_path
-        self._conf_dir = conf_dir
+        self._book_names = BookNameCatalog(conf_dir)
+        self._module_book_names: dict[str, str] = {}
         self._book_resolver = BookResolver(config.book_numbers, config.book_names)
         self._semantic_state: dict[str, Any] = {}
         self._semantic_book = None
@@ -617,7 +618,6 @@ class GetBibleSwordConverter:
                     books,
                     record,
                     markup,
-                    abbreviation,
                 )
 
         if module is None:
@@ -734,6 +734,9 @@ class GetBibleSwordConverter:
             ),
             "encoding": encoding,
         }
+        self._module_book_names = self._book_names.for_translation(
+            abbreviation, language_code, shared_meta["lang"]
+        )
         bible: dict[str, Any] = {
             **shared_meta,
             "description": description,
@@ -758,7 +761,6 @@ class GetBibleSwordConverter:
         books: OrderedDict[int, dict[str, Any]],
         record: dict[str, Any],
         markup: str,
-        abbreviation: str,
     ) -> None:
         """Project one validated entry and immediately release its envelopes."""
 
@@ -782,7 +784,7 @@ class GetBibleSwordConverter:
             raise ConversionError(
                 f"invalid verse scope in entry {record.get('ordinal')}"
             )
-        book = self._book_for_scope(books, scope, abbreviation)
+        book = self._book_for_scope(books, scope)
         if self._semantic_book != book["nr"]:
             self._semantic_state = {}
             self._semantic_book = book["nr"]
@@ -860,7 +862,6 @@ class GetBibleSwordConverter:
         self,
         books: OrderedDict[int, dict[str, Any]],
         scope: dict[str, Any],
-        abbreviation: str,
     ) -> dict[str, Any]:
         sword_name = _text(scope.get("book_name"), "entry.scope.book_name")
         osis_reference = _text(
@@ -891,41 +892,15 @@ class GetBibleSwordConverter:
                 "or positions disagree"
             )
         if book_number not in books:
-            display_name = self._resolve_book_name(
-                book_number,
-                identity.name,
-                abbreviation,
-                self._conf_dir,
-                self._config,
-            )
             books[book_number] = {
                 "nr": book_number,
-                "name": display_name,
+                "name": self._module_book_names.get(str(book_number), identity.name),
                 "_sword_name": sword_name,
                 "_source_identity": identity.key,
                 "_source_position": position,
                 "_chapters": OrderedDict(),
             }
         return books[book_number]
-
-    @staticmethod
-    def _resolve_book_name(
-        book_nr,
-        default_name,
-        abbreviation,
-        conf_dir,
-        config,
-    ):
-        if conf_dir:
-            local_path = os.path.join(
-                conf_dir, f"books_{abbreviation}.json"
-            )
-            if os.path.isfile(local_path):
-                import json
-
-                with open(local_path, "r", encoding="utf-8") as stream:
-                    return json.load(stream).get(str(book_nr), default_name)
-        return default_name
 
     def _attach_introduction(
         self,
@@ -939,9 +914,7 @@ class GetBibleSwordConverter:
         if intro_scope in {"module", "testament"}:
             target = bible
         elif intro_scope in {"book", "chapter"}:
-            book = self._book_for_scope(
-                books, scope, bible["abbreviation"]
-            )
+            book = self._book_for_scope(books, scope)
             target = book
         else:
             return

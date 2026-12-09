@@ -39,6 +39,10 @@ Matthew 40, Revelation 66, and established additional books continue to 89.
 names, then verified configured name aliases when OSIS is absent. Thus native
 `I Enoch`, the older `1 Enoch` spelling and OSIS `1En` resolve to book 87.
 
+For each book number, the builder first reads the edition’s own entry in `conf/books_<abbreviation>.json`. If the entry is missing, `conf/bookNameSources.json` maps the SWORD language tag to a shared book-name table. For example, the Dutch entry `"nl": "statenvertaling"` lets `statenvertalinga` use `Mattheüs` for book 40. The original language tag takes priority over an explicitly corrected tag. Script and region subtags are matched in full. A book with no local entry uses its SWORD-derived display name.
+
+A translation file may contain only its exceptions. For German, the Elberfelder table supplies the shared titles, including `Psalm` for book 19. Schlachter’s edition file supplies `Psalmen` for that book. The names apply to the book list, chapter names and verse references. The [catalog sources](../conf/BOOK_NAME_SOURCES.md) document the edition and language tables.
+
 Previously unseen OSIS identities receive numbers in the reserved range
 1,000,000–281,474,977,710,655. The address is 1,000,000 plus the unsigned first six
 bytes of SHA-256 over UTF-8 `getbible-book/v1\0` followed by the normalized identity

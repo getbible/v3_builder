@@ -1,10 +1,13 @@
 """The checked-in book tables: one stable number for every book a module can carry."""
 
-from book_identity import MAX_BOOK_NUMBER, OSIS_NUMBERS
-
 import collections
 import json
 from pathlib import Path
+
+import pytest
+
+from book_identity import MAX_BOOK_NUMBER, OSIS_NUMBERS
+from book_names import BookNameCatalog
 
 REPOSITORY_ROOT = Path(__file__).resolve().parents[1]
 CONF = REPOSITORY_ROOT / "conf"
@@ -69,3 +72,30 @@ def test_native_enoch_name_and_osis_identity_keep_existing_number():
     assert numbers["I Enoch"] == numbers["1 Enoch"] == 87
     assert names["I Enoch"] == "1 Enoch"
     assert OSIS_NUMBERS["1En"] == 87
+
+
+def test_language_tables_fill_only_missing_names_without_guessing_subtags(tmp_path):
+    for filename, content in {
+        "bookNameSources.json": {"lzh": "classical", "zh-Hant": "traditional"},
+        "books_classical.json": {"1": "創世記", "2": "出埃及記"},
+        "books_traditional.json": {"1": "創世紀", "2": "出谷紀", "3": "肋未紀"},
+        "books_edition.json": {"1": None, "2": "出谷記", "3": "   ", "4": False},
+    }.items():
+        (tmp_path / filename).write_text(json.dumps(content), encoding="utf-8")
+
+    catalog = BookNameCatalog(tmp_path)
+    assert catalog.for_translation("edition", "lzh", "zh-Hant") == {
+        "1": "創世記", "2": "出谷記", "3": "肋未紀",
+    }
+    assert catalog.for_translation("other", "zh_HANT", "zh_HANT")["1"] == "創世紀"
+    assert catalog.for_translation("other", "zh-Hans", "zh-Hans") == {}
+    assert catalog.for_translation("other", "zh", "zh") == {}
+
+
+@pytest.mark.parametrize(("source", "message"), [
+    (None, "must name"), (" ", "must name"), ("absent", "missing books_absent"),
+])
+def test_invalid_language_source_identifies_the_registry_entry(tmp_path, source, message):
+    (tmp_path / "bookNameSources.json").write_text(json.dumps({"de": source}), encoding="utf-8")
+    with pytest.raises(ValueError, match=f"bookNameSources.json: 'de' .*{message}"):
+        BookNameCatalog(tmp_path)
