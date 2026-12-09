@@ -19,6 +19,7 @@ import sys
 from dataclasses import dataclass, field
 
 from book_names import BookNameCatalog
+from download import download_published_book_names
 from file_ops import write_json_minified
 from osis_parser import parse_osis_verse
 
@@ -98,7 +99,7 @@ class SwordModuleConverter:
         self._book_name_resolver = book_name_resolver
         self._book_names = BookNameCatalog(conf_dir) if book_name_resolver is None else None
 
-    def convert(self, source_file):
+    def convert(self, source_file, *, download=True):
         """Convert a single SWORD module to JSON files.
 
         Produces JSON at three levels:
@@ -108,6 +109,7 @@ class SwordModuleConverter:
 
         Args:
             source_file: Path to the SWORD module .zip file.
+            download: Consult the published v3 index when curated names are missing.
 
         Returns:
             Path to the version-level JSON file, or None on failure.
@@ -159,6 +161,7 @@ class SwordModuleConverter:
         bible['books'] = []
         total_books = len(books)
         local_names = {}
+        fetch_index = download and self._book_name_resolver is None
         if self._book_names is not None:
             local_names = self._book_names.for_translation(abbreviation, lang, bible['lang'])
 
@@ -170,9 +173,8 @@ class SwordModuleConverter:
                     'conf/bookNumbers.json before this module can be published'
                 )
             default_name = self._config.book_names.get(book.name, book.name)
-            if self._book_name_resolver is None:
-                book_name = local_names.get(str(book_nr), default_name)
-            else:
+            book_name = default_name
+            if self._book_name_resolver is not None:
                 book_name = self._book_name_resolver(
                     book_nr, default_name, abbreviation, self._conf_dir, self._config,
                 )
@@ -193,6 +195,11 @@ class SwordModuleConverter:
                     text = normalize_verse_text(text)
                     cleaned = text.replace('[]', '')
                     if len(text) > 0 and not cleaned.isspace():
+                        if not book_has_verses and self._book_name_resolver is None:
+                            if fetch_index and str(book_nr) not in local_names:
+                                local_names = download_published_book_names(abbreviation) | local_names
+                                fetch_index = False
+                            book_name = local_names.get(str(book_nr), default_name)
                         book_has_verses = True
                         chapter_has_verses = True
                         verse_data = {
@@ -322,11 +329,11 @@ def load_config(conf_dir, bible_conf):
     }
 
 
-def convert_module(source_file, output_path, conf_dir, bible_conf):
+def convert_module(source_file, output_path, conf_dir, bible_conf, *, download=True):
     """Convert a SWORD module. See SwordModuleConverter.convert."""
     config = ConversionConfig.from_files(conf_dir, bible_conf)
     converter = SwordModuleConverter(config, output_path, conf_dir=conf_dir)
-    return converter.convert(source_file)
+    return converter.convert(source_file, download=download)
 
 
 def _detect_word_data(module_config, bible_mod, books):
@@ -347,6 +354,8 @@ def parse_args(argv=None):
                         help='Path to configuration files')
     parser.add_argument('--bible_conf', required=True,
                         help='Path to Bible modules map JSON')
+    parser.add_argument('--no-download', dest='download', action='store_false',
+                        help='Use only local book names and SWORD names')
     parser.add_argument('-v', '--verbose', action='store_true',
                         help='Enable debug logging')
     return parser.parse_args(argv)
@@ -363,9 +372,9 @@ def main(argv=None):
         datefmt='%H:%M:%S',
     )
 
-    config = ConversionConfig.from_files(args.conf_dir, args.bible_conf)
-    converter = SwordModuleConverter(config, args.output_path, conf_dir=args.conf_dir)
-    result = converter.convert(args.source_file)
+    result = convert_module(
+        args.source_file, args.output_path, args.conf_dir, args.bible_conf, download=args.download
+    )
 
     if result:
         log.info('Output written to %s', result)

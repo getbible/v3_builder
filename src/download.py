@@ -6,11 +6,14 @@ Tries the RAW format first, falls back to WIN format and converts to RAW.
 """
 
 import argparse
+import http.client
 import json
 import logging
 import os
+import re
 import shutil
 import sys
+import urllib.parse
 import urllib.request
 import zipfile
 
@@ -19,6 +22,40 @@ log = logging.getLogger(__name__)
 # Crosswire mirror base URLs
 _RAW_URL = 'https://www.crosswire.org/ftpmirror/pub/sword/packages/rawzip'
 _WIN_URL = 'https://www.crosswire.org/ftpmirror/pub/sword/packages/win'
+
+
+def download_published_book_names(edition):
+    """Read usable names from the edition's published v3 book index, if available."""
+    slug = urllib.parse.quote(edition, safe='')
+    url = f'https://api.getbible.net/v3/{slug}/books.json'
+    request = urllib.request.Request(url, headers={
+        'User-Agent': 'getbible-v3-builder', 'Accept': 'application/json',
+    })
+    # Published book indexes are small. Ignore oversized or unreadable responses.
+    limit = 4 * 1024 * 1024
+    try:
+        with urllib.request.urlopen(request, timeout=15) as response:
+            if response.status != 200:
+                return {}
+            body = response.read(limit + 1)
+        if len(body) > limit:
+            return {}
+        index = json.loads(body.decode('utf-8'))
+    except (OSError, http.client.HTTPException, ValueError, RecursionError):
+        return {}
+
+    names = {}
+    if isinstance(index, dict):
+        for key, row in index.items():
+            if not isinstance(row, dict) or row.get('abbreviation') != edition:
+                continue
+            number = row.get('nr')
+            name = row.get('name')
+            if type(number) is not int or number < 1 or str(number) != key:
+                continue
+            if isinstance(name, str) and name.strip() and not re.search(r'[\ud800-\udfff]', name):
+                names[key] = name
+    return names
 
 
 def download_modules(module_names, output_path):

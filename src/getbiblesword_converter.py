@@ -7,6 +7,7 @@ import json
 import logging
 import xml.etree.ElementTree as ET
 from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -519,6 +520,15 @@ def _finalize_chapter(chapter: dict[str, Any]) -> None:
     chapter["verses"] = verses
 
 
+@dataclass
+class PreparedTranslation:
+    """Publishable source books and their fallback names after offline projection."""
+
+    bible: dict[str, Any]
+    shared_meta: dict[str, Any]
+    unmapped_book_names: dict[str, str]
+
+
 class GetBibleSwordConverter:
     """Build Bible JSON from a validated native contract.
 
@@ -553,6 +563,17 @@ class GetBibleSwordConverter:
         module_name: str | None = None,
         summary: ContractSummary | None = None,
     ) -> str:
+        """Convert offline, without consulting an external publication."""
+        return self.write(self.prepare(contract_path, module_name=module_name, summary=summary))
+
+    def prepare(
+        self,
+        contract_path: str,
+        *,
+        module_name: str | None = None,
+        summary: ContractSummary | None = None,
+    ) -> PreparedTranslation:
+        """Validate and project only content-bearing source books, without network I/O."""
         if summary is None:
             summary = validate_contract(
                 contract_path,
@@ -631,8 +652,7 @@ class GetBibleSwordConverter:
         if shared_meta is None:
             raise ConversionError("failed to initialize API metadata")
 
-        output_root = Path(self._output_path)
-        output_root.mkdir(parents=True, exist_ok=True)
+        unmapped_book_names = {}
         for book_number, book in books.items():
             book.pop("_sword_name", None)
             book.pop("_source_identity", None)
@@ -658,13 +678,40 @@ class GetBibleSwordConverter:
                 _finalize_chapter(chapter)
             book["chapters"] = chapters
             bible["books"].append(book)
-            book_directory = output_root / abbreviation / str(book_number)
+            if str(book_number) not in self._module_book_names:
+                unmapped_book_names[str(book_number)] = book["name"]
+
+        bible.update(self._distribution_metadata(config_map, abbreviation))
+        for code, count in sorted(self._diagnostic_counts.items()):
+            LOGGER.warning("%s: %s (%d source occurrences)", summary.module_name, code, count)
+        return PreparedTranslation(bible, shared_meta, unmapped_book_names)
+
+    def write(self, prepared: PreparedTranslation, published_names: dict[str, str] | None = None) -> str:
+        """Serialize a prepared module. Published names only fill gaps on existing books."""
+        bible = prepared.bible
+        abbreviation = bible["abbreviation"]
+        published_names = published_names or {}
+        output_root = Path(self._output_path)
+        output_root.mkdir(parents=True, exist_ok=True)
+        for book in bible["books"]:
+            book_number = book["nr"]
+            number = str(book_number)
+            chapters = book["chapters"]
+            if number in prepared.unmapped_book_names:
+                name = published_names.get(number, prepared.unmapped_book_names[number])
+                if book["name"] != name:
+                    book["name"] = name
+                    for chapter in chapters:
+                        chapter["name"] = f"{name} {chapter['chapter']}"
+                        for verse in chapter["verses"]:
+                            verse["name"] = f"{chapter['name']}:{verse['verse']}"
+            book_directory = output_root / abbreviation / number
             book_directory.mkdir(parents=True, exist_ok=True)
             for chapter in chapters:
                 if not chapter["verses"]:
                     continue
                 chapter_data = {
-                    **shared_meta,
+                    **prepared.shared_meta,
                     "book_nr": book_number,
                     "book_name": book["name"],
                     **chapter,
@@ -674,7 +721,7 @@ class GetBibleSwordConverter:
                     str(book_directory / f"{chapter['chapter']}.json"),
                 )
             book_data = {
-                **shared_meta,
+                **prepared.shared_meta,
                 "nr": book_number,
                 "name": book["name"],
                 "chapters": chapters,
@@ -688,11 +735,8 @@ class GetBibleSwordConverter:
                 str(output_root / abbreviation / f"{book_number}.json"),
             )
 
-        bible.update(self._distribution_metadata(config_map, abbreviation))
         version_path = output_root / f"{abbreviation}.json"
         write_json_minified(bible, str(version_path))
-        for code, count in sorted(self._diagnostic_counts.items()):
-            LOGGER.warning("%s: %s (%d source occurrences)", summary.module_name, code, count)
         return str(version_path)
 
     def _initialize_documents(

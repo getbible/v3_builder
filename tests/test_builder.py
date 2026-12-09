@@ -363,3 +363,9 @@ class TestTreeDescription:
         _write_json(tmp_path / 'modules.json', {'KJV': 'kjv', 'WEB': 'web'})
         assert pipeline._authorized_modules() == ['KJV', 'WEB']
         assert 'openapi' in RESERVED_ROOT_NAMES
+
+
+def test_no_download_flag_wins_over_enabled_config(tmp_path):
+    settings = tmp_path / '.config'
+    settings.write_text('getbible.download=1\n')
+    assert parse_args(['--conf', str(settings), '--no-download']).download is False

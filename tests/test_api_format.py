@@ -81,6 +81,7 @@ def conf_dir(tmp_path):
     conf.mkdir()
     files = {
         'v1Translations.json': {'kjv': 'King James Version'},
+        'books_testbible.json': {'1': 'Genesis', '2': 'Exodus', '40': 'Matthew'},
         'bookNumbers.json': {'Genesis': 1, 'Exodus': 2, 'Matthew': 40},
         'bookNames.json': {'Genesis': 'Genesis', 'Exodus': 'Exodus'},
         'langCorrection.json': {'en': 'en'},
