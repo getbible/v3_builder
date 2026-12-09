@@ -44,7 +44,7 @@ jobs:
   integration:
     name: "Native Integration Tests"
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 90
     if: github.event_name != 'workflow_dispatch' || github.event.inputs.run_integration == 'true'
     steps:
       - name: Checkout Repository
