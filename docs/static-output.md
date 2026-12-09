@@ -39,7 +39,9 @@ Matthew 40, Revelation 66, and established additional books continue to 89.
 names, then verified configured name aliases when OSIS is absent. Thus native
 `I Enoch`, the older `1 Enoch` spelling and OSIS `1En` resolve to book 87.
 
-For each book number, the builder first reads the edition’s own entry in `conf/books_<abbreviation>.json`. If the entry is missing, `conf/bookNameSources.json` maps the SWORD language tag to a shared book-name table. For example, the Dutch entry `"nl": "statenvertaling"` lets `statenvertalinga` use `Mattheüs` for book 40. The original language tag takes priority over an explicitly corrected tag. Script and region subtags are matched in full. A book with no local entry uses its SWORD-derived display name.
+For each book number, the builder first reads the edition’s own entry in `conf/books_<abbreviation>.json`. If the entry is missing, `conf/bookNameSources.json` maps the SWORD language tag to a shared book-name table. For example, the Dutch entry `"nl": "statenvertaling"` lets `statenvertalinga` use `Mattheüs` for book 40. The original language tag takes priority over an explicitly corrected tag. Script and region subtags are matched in full.
+
+If a book in the module still lacks a name, the builder requests the edition’s published `https://api.getbible.net/v3/<abbreviation>/books.json` once and uses matching entries by book number. If the index is unavailable or has no usable name for a book, the builder silently uses that book’s SWORD-derived display name. The module determines which books appear in the output. With `--no-download`, the builder skips the published index lookup.
 
 A translation file may contain only its exceptions. For German, the Elberfelder table supplies the shared titles, including `Psalm` for book 19. Schlachter’s edition file supplies `Psalmen` for that book. The names apply to the book list, chapter names and verse references. The [catalog sources](../conf/BOOK_NAME_SOURCES.md) document the edition and language tables.
 

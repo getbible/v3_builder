@@ -17,7 +17,7 @@ if _src_dir not in sys.path:
     sys.path.insert(0, _src_dir)
 
 from converter import ConversionConfig
-from download import download_modules
+from download import download_modules, download_published_book_names
 from file_ops import clean_empty_files, move_public_hash_files
 from getbiblesword_converter import GetBibleSwordConverter
 from getbiblesword_reader import GetBibleSwordReader, materialize_sword_root
@@ -191,14 +191,16 @@ class BuildPipeline:
         converter = GetBibleSwordConverter(
             conversion_config, self._scripture_path, conf_dir=self._config.conf_dir
         )
+        published_indexes = {}
         for index, (module_name, contract, summary) in enumerate(contracts, 1):
             log.info("[%d/%d] Rendering %s", index, total, module_name)
             try:
-                converter.convert(
-                    contract,
-                    module_name=module_name,
-                    summary=summary,
-                )
+                prepared = converter.prepare(contract, module_name=module_name, summary=summary)
+                edition = prepared.bible["abbreviation"]
+                if self._config.download and prepared.unmapped_book_names and edition not in published_indexes:
+                    published_indexes[edition] = download_published_book_names(edition)
+                converter.write(prepared, published_indexes.get(edition))
+                del prepared  # Release this translation before projecting the next one.
             finally:
                 try:
                     os.unlink(contract)
@@ -342,7 +344,9 @@ def _parse_raw_args(argv=None):
         args.zip_dir = os.path.join(default_base, "sword_zipt")
         args.contracts_dir = os.path.join(default_base, "sword_contractst")
         args.sword_root = os.path.join(default_base, "sword_roott")
+    allow_download = args.download
     _apply_config_file(args)
+    args.download = args.download and allow_download
     return args
 
 

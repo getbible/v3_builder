@@ -40,6 +40,7 @@ def conf_dir(tmp_path):
 
     files = {
         'v1Translations.json': {'kjv': 'King James Version'},
+        'books_testbible.json': {'1': 'Genesis'},
         'bookNumbers.json': {'Genesis': 1, 'Exodus': 2, 'Matthew': 40},
         'bookNames.json': {'Genesis': 'Genesis', 'Exodus': 'Exodus', 'Matthew': 'Matthew'},
         'langCorrection.json': {'en': 'en'},
@@ -621,3 +622,22 @@ def test_custom_book_name_resolver_bypasses_local_catalog(conf_dir, bible_conf, 
     chapter = json.loads((tmp_path / 'testbible/40/1.json').read_text(encoding='utf-8'))
     assert chapter['book_name'] == 'Custom Matthew'
     assert chapter['verses'][0]['name'] == 'Custom Matthew 1:1'
+
+
+@pytest.mark.parametrize('download', [True, False])
+def test_legacy_entry_point_fetches_missing_names_once(download, conf_dir, bible_conf, tmp_path):
+    fake_module = _make_fake_module(
+        {'ot': [FakeBook('Genesis', {1: [1]}), FakeBook('Exodus', {1: [1]})],
+         'nt': [FakeBook('Matthew', {1: [1]})]},
+        {('Genesis', 1, 1): 'One.', ('Exodus', 1, 1): 'Two.', ('Matthew', 1, 1): 'Three.'},
+        config={'sourcetype': 'ThML'},
+    )
+    with mock.patch('pysword.modules.SwordModules', return_value=fake_module), mock.patch(
+        'converter.download_published_book_names', return_value={'1': 'Ignore', '40': 'Published Matthew'}
+    ) as fetch:
+        path = convert_module(str(tmp_path / 'TestBible.zip'), str(tmp_path), str(conf_dir), bible_conf,
+                              download=download)
+    assert fetch.call_count == int(download)
+    with open(path, encoding='utf-8') as stream:
+        names = [book['name'] for book in json.load(stream)['books']]
+    assert names == ['Genesis', 'Exodus', 'Published Matthew' if download else 'Matthew']
