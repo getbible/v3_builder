@@ -23,21 +23,18 @@ import tarfile
 import tempfile
 import time
 import urllib.error
-import urllib.parse
 import urllib.request
-from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from email.utils import parsedate_to_datetime
+from html.parser import HTMLParser
 from pathlib import Path, PurePosixPath
-from typing import TypeVar
 
 
 OFFICIAL_REPOSITORY = "getbible/getbiblesword"
 REGISTRY = "https://get.vastdevelopmentmethod.com"
 PACKAGE_URL = f"{REGISTRY}/api/packages/getBible/generic/getbiblesword"
-STABLE_CHANNEL = f"{REGISTRY}/getBible/-/packages/generic/getbiblesword-stable"
+VERSIONS_URL = f"{REGISTRY}/getBible/-/packages/generic/getbiblesword/versions"
 _STABLE_VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
-_ResponseValue = TypeVar("_ResponseValue")
 
 POLICY_SCHEMA = "getbiblesword-release-policy/v1"
 DEFAULT_POLICY = (
@@ -122,13 +119,7 @@ def _retry_delay(attempt: int, retry_after: str | None) -> float:
 
 
 class _RegistryRedirects(urllib.request.HTTPRedirectHandler):
-    # Read the registry's version redirect without requesting its HTML page.
-    # The package files themselves have immutable, direct URLs.
-    def http_error_303(self, request, response, code, message, headers):
-        if request.full_url == STABLE_CHANNEL:
-            return response
-        return super().http_error_303(request, response, code, message, headers)
-
+    # Package files and the versions catalogue have direct URLs.
     def redirect_request(self, request, response, code, message, headers, new_url):
         return None
 
@@ -136,9 +127,7 @@ class _RegistryRedirects(urllib.request.HTTPRedirectHandler):
 _registry_opener = urllib.request.build_opener(_RegistryRedirects())
 
 
-def _read_response(
-    url: str, accept: str, read: Callable[[http.client.HTTPResponse], _ResponseValue]
-) -> _ResponseValue:
+def _request(url: str, *, accept: str) -> bytes:
     """Retry the same resource without changing the resolved release.
 
     The whole response must arrive before it is returned. A failed or truncated
@@ -159,7 +148,7 @@ def _read_response(
             with open_request(
                 urllib.request.Request(url, headers=headers), timeout=120
             ) as response:
-                return read(response)
+                return response.read()
         except urllib.error.HTTPError as exc:
             retry_after = exc.headers.get("Retry-After") if exc.headers else None
             exc.close()
@@ -187,10 +176,6 @@ def _read_response(
         )
         time.sleep(delay)
     raise AssertionError("download retry loop did not terminate")
-
-
-def _request(url: str, *, accept: str) -> bytes:
-    return _read_response(url, accept, lambda response: response.read())
 
 
 def _requested_version(version: str) -> str:
@@ -284,23 +269,89 @@ def _github_release(repository: str, version: str) -> Release:
     )
 
 
-def _stable_version(response: http.client.HTTPResponse) -> str:
-    location = urllib.parse.urljoin(STABLE_CHANNEL, response.headers.get("Location", ""))
-    prefix = STABLE_CHANNEL + "/"
-    version = location.removeprefix(prefix)
-    if (
-        response.status != 303
-        or not location.startswith(prefix)
-        or not _STABLE_VERSION.fullmatch(version)
-    ):
-        raise InstallError("VDM stable channel did not redirect to a numbered release")
-    return version
+class _VersionsPage(HTMLParser):
+    """Read schema-2 package records and their files inside the VDM catalogue."""
+
+    def __init__(self, page: int):
+        super().__init__()
+        self.page = page
+        self.next_page: int | None = None
+        self.versions: list[str] = []
+        self.found_catalogue = False
+        self.depth = 0
+        self.record_depth = 0
+        self.version = ""
+
+    def handle_starttag(self, tag, attributes):
+        if tag != "div":
+            return
+        attrs = dict(attributes)
+        if attrs.get("id") == "vdm-package-data":
+            if self.found_catalogue or attrs.get("data-schema") != "2":
+                raise InstallError("invalid VDM versions catalogue schema")
+            if attrs.get("data-page") != str(self.page):
+                raise InstallError("VDM returned the wrong catalogue page")
+            next_page = attrs.get("data-next-page")
+            if next_page != "":
+                if not next_page or not re.fullmatch("[1-9][0-9]*", next_page):
+                    raise InstallError("invalid VDM catalogue pagination")
+                self.next_page = int(next_page)
+                if self.next_page <= self.page:
+                    raise InstallError("VDM catalogue pagination did not advance")
+            self.found_catalogue = True
+            self.depth = 1
+            return
+        if not self.depth:
+            return
+        self.depth += 1
+        classes = (attrs.get("class") or "").split()
+        if "vdm-package-record" in classes:
+            if self.record_depth:
+                raise InstallError("nested package record in VDM catalogue")
+            self.record_depth = self.depth
+            if attrs.get("data-type") == "generic" and attrs.get("data-name") == "getbiblesword":
+                version = attrs.get("data-version") or ""
+                if _STABLE_VERSION.fullmatch(version):
+                    self.version = version
+        elif self.version and "vdm-package-file" in classes:
+            if attrs.get("data-filename") == "release.json":
+                self.versions.append(self.version)
+
+    def handle_endtag(self, tag):
+        if tag == "div" and self.depth:
+            if self.record_depth == self.depth:
+                self.version = ""
+                self.record_depth = 0
+            self.depth -= 1
+
+
+def _latest_vdm_version() -> str:
+    versions = []
+    page = 1
+    while True:
+        url = VERSIONS_URL if page == 1 else f"{VERSIONS_URL}?page={page}"
+        body = _request(url, accept="text/html")
+        catalogue = _VersionsPage(page)
+        try:
+            catalogue.feed(body.decode("utf-8"))
+        except UnicodeDecodeError as exc:
+            raise InstallError("VDM versions catalogue is not UTF-8") from exc
+        catalogue.close()
+        if not catalogue.found_catalogue or catalogue.depth:
+            raise InstallError("incomplete VDM versions catalogue")
+        versions.extend(catalogue.versions)
+        if catalogue.next_page is None:
+            break
+        page = catalogue.next_page
+    if not versions:
+        raise InstallError("VDM has no complete stable getbiblesword release")
+    return max(versions, key=lambda version: tuple(map(int, version.split("."))))
 
 
 def _vdm_release(version: str) -> Release:
     resolved = _requested_version(version)
     if resolved == "latest":
-        resolved = _read_response(STABLE_CHANNEL, "text/html", _stable_version)
+        resolved = _latest_vdm_version()
     if not _STABLE_VERSION.fullmatch(resolved):
         raise InstallError("VDM distributes stable X.Y.Z releases only")
     base = f"{PACKAGE_URL}/{resolved}"

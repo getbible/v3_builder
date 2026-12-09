@@ -123,9 +123,11 @@ and version selection. Its schema is:
 
 `scripts/install_getbiblesword.py` validates the policy. For the official
 `getbible/getbiblesword` repository it gets the stable version from the
-[VDM stable channel](https://get.vastdevelopmentmethod.com/getBible/-/packages/generic/getbiblesword-stable).
-The channel redirects to the numbered package after the publisher has verified
-the release files. An explicit version goes straight to the corresponding
+[VDM package catalogue](https://get.vastdevelopmentmethod.com/getBible/-/packages/generic/getbiblesword/versions).
+It reads every catalogue page and selects the highest numeric X.Y.Z version
+listing `release.json`. The publisher uploads this manifest after verifying the
+release files, so incomplete uploads and historical backfills do not displace a
+newer complete version. An explicit version goes straight to the corresponding
 `/api/packages/getBible/generic/getbiblesword/VERSION/release.json` manifest.
 Both operations use anonymous HTTPS.
 

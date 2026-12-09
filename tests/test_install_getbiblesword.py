@@ -506,6 +506,22 @@ def test_unsafe_or_non_release_versions_are_rejected(version):
         installer._requested_version(version)
 
 
+def _catalogue_record(version, files=("release.json",), name="getbiblesword", kind="generic"):
+    return (
+        f'<div class="vdm-package-record" data-type="{kind}" '
+        f'data-name="{name}" data-version="{version}">'
+        + "".join(f'<div class="vdm-package-file" data-filename="{file}"></div>' for file in files)
+        + "</div>"
+    )
+
+
+def _catalogue(records, page=1, next_page="", schema="2"):
+    return (
+        f'<div id="vdm-package-data" data-schema="{schema}" '
+        f'data-page="{page}" data-next-page="{next_page}">{records}</div>'
+    ).encode()
+
+
 def _registry_routes(version="0.4.0", architecture="x86_64"):
     archive = _archive()
     name = f"getbiblesword-{version}-linux-{architecture}.tar.gz"
@@ -521,11 +537,8 @@ def _registry_routes(version="0.4.0", architecture="x86_64"):
         "assets": {name: digest, name + ".sha256": hashlib.sha256(checksum).hexdigest()},
     }
     base = f"{installer.PACKAGE_URL}/{version}"
-    redirect = io.BytesIO()
-    redirect.status = 303
-    redirect.headers = {"Location": f"{installer.STABLE_CHANNEL}/{version}"}
     return manifest, name, {
-        installer.STABLE_CHANNEL: redirect,
+        installer.VERSIONS_URL: _catalogue(_catalogue_record(version)),
         base + "/release.json": json.dumps(manifest).encode(),
         f"{base}/{name}": archive,
         f"{base}/{name}.sha256": checksum,
@@ -578,21 +591,41 @@ def test_vdm_release_is_resolved_verified_and_recorded(
     }
 
 
-@pytest.mark.parametrize(("status", "location"), [
-    (200, ""), (303, "https://other.example/0.4.0"),
-    (303, f"{installer.STABLE_CHANNEL}/0.4.0-rc.1"),
-    (303, f"{installer.STABLE_CHANNEL}/0.4.0?different=1"),
-    (303, f"{installer.STABLE_CHANNEL}-elsewhere/0.4.0"),
-])
-def test_vdm_rejects_invalid_stable_channel(tmp_path, monkeypatch, status, location):
-    _, _, routes = _registry_routes()
-    redirect = routes[installer.STABLE_CHANNEL]
-    redirect.status = status
-    redirect.headers = {"Location": location}
+def test_latest_follows_pagination_and_selects_highest_complete_stable_version(monkeypatch):
+    first = (
+        _catalogue_record("22.0.0", files=("archive",))
+        + _catalogue_record("21.0.0-rc.1")
+        + _catalogue_record("18.0.0", name="another-package")
+        + _catalogue_record("17.0.0", kind="debian")
+        + _catalogue_record("0.9.8")
+    )
+    second = _catalogue_record("0.10.0") + _catalogue_record("0.3.11")
+    third = _catalogue_record("0.4.0")
+    routes = {
+        installer.VERSIONS_URL: _catalogue_record("99.0.0").encode() + _catalogue(first, next_page="2"),
+        installer.VERSIONS_URL + "?page=2": _catalogue(second, page=2, next_page="3"),
+        installer.VERSIONS_URL + "?page=3": _catalogue(third, page=3),
+    }
     requested = _registry_responses(monkeypatch, routes)
-    with pytest.raises(installer.InstallError, match="stable channel"):
-        installer.install_release(installer.OFFICIAL_REPOSITORY, "latest", str(tmp_path / "engine"))
-    assert requested == [installer.STABLE_CHANNEL]
+    assert installer._latest_vdm_version() == "0.10.0"
+    assert requested == list(routes)
+
+
+@pytest.mark.parametrize("document", [
+    b"<html></html>",
+    _catalogue("", schema="1"),
+    _catalogue("", page="2"),
+    _catalogue("", next_page="1"),
+    _catalogue("", next_page="https://example.org/"),
+    _catalogue("", next_page="2").removesuffix(b"</div>"),
+    _catalogue(_catalogue_record("1.0.0", files=("archive",))),
+    _catalogue(_catalogue_record("1.0.0-rc.1")),
+])
+def test_vdm_rejects_invalid_catalogue_or_absent_complete_release(monkeypatch, document):
+    requested = _registry_responses(monkeypatch, {installer.VERSIONS_URL: document})
+    with pytest.raises(installer.InstallError, match="VDM"):
+        installer._latest_vdm_version()
+    assert requested == [installer.VERSIONS_URL]
 
 
 @pytest.mark.parametrize(("field", "value"), [

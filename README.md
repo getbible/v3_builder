@@ -93,10 +93,10 @@ python scripts/install_getbiblesword.py
 export GETBIBLESWORD_BIN="$PWD/.tools/getbiblesword"
 ```
 
-The installer reads `conf/GetBibleSwordRelease.json` and resolves the stable
-channel once. It downloads the versioned archive and its checksum from VDM,
-verifies both files against the release manifest, and verifies the archive
-against the checksum. The exact version, source commit, manifest URL and archive
+The installer reads `conf/GetBibleSwordRelease.json` and selects the highest
+stable version with a published release manifest in the VDM package catalogue.
+It downloads the versioned archive and its checksum, verifies both files against
+the release manifest, and verifies the archive against the checksum. The exact version, source commit, manifest URL and archive
 digest are recorded in `.tools/getbiblesword-release.json`. Transient failures
 retry the same resource. For a reproducible build, select a published package
 version explicitly, for example `--version 0.4.0`.
